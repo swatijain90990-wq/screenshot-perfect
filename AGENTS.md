@@ -28,3 +28,12 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## App structure
+
+- The whole Module -> Submodule -> Page -> Sub-page tree is declared once in `src/lib/growth/nav.ts`; sidebar, top bar, breadcrumbs, search and routing all read it, so a page is added there and nowhere else.
+- One route, `src/routes/$m.$s.$p.$v.tsx`, serves every screen; the open place lives in the URL, and `?from=` remembers which main module the shared System Health area was opened from.
+- Each sub-page names a layout kind (overview, table, queue, detail, analytics, history, settings, evidence, reports) rendered by `src/components/growth/views.tsx`; add a kind rather than a one-off page so screens stay consistent.
+- Screens show seeded sample records from `src/lib/growth/data.ts` (deterministic, so server and browser render the same); replace that module when real data arrives.
+- Workspaces use container queries (`@3xl:`), not screen breakpoints, because the sidebar changes the available width.
+- Visual tokens and the `glass`, `well`, `slab`, `key` utilities in `src/styles.css` are copied from the Software Vala reference design; keep them in step with it.

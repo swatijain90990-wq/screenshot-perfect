@@ -10,33 +10,43 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as MSPVRouteImport } from './routes/$m.$s.$p.$v'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MSPVRoute = MSPVRouteImport.update({
+  id: '/$m/$s/$p/$v',
+  path: '/$m/$s/$p/$v',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/$m/$s/$p/$v': typeof MSPVRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/$m/$s/$p/$v': typeof MSPVRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/$m/$s/$p/$v': typeof MSPVRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/'
+  fullPaths: '/' | '/$m/$s/$p/$v'
   fileRoutesByTo: FileRoutesByTo
-  to: '/'
-  id: '__root__' | '/'
+  to: '/' | '/$m/$s/$p/$v'
+  id: '__root__' | '/' | '/$m/$s/$p/$v'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  MSPVRoute: typeof MSPVRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -48,11 +58,19 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/$m/$s/$p/$v': {
+      id: '/$m/$s/$p/$v'
+      path: '/$m/$s/$p/$v'
+      fullPath: '/$m/$s/$p/$v'
+      preLoaderRoute: typeof MSPVRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  MSPVRoute: MSPVRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
