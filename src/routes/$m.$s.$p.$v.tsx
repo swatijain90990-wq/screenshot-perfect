@@ -49,7 +49,7 @@ function Missing() {
           <h1 className="text-2xl font-semibold">This page does not exist</h1>
           <p className="mt-2 text-muted-foreground">The address does not match any module, page or sub-page.</p>
           <Button asChild className="mt-6">
-            <Link to="/">Go to the start</Link>
+            <Link to="/" search={{}}>Go to the start</Link>
           </Button>
         </div>
       </div>

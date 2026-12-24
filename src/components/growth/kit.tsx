@@ -33,7 +33,7 @@ export function Glass({
       {(title || action) && (
         <div className="mb-4 flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="min-w-0">
-            {title && <h3 className="text-base font-semibold">{title}</h3>}
+            {title && <h3 className="text-lg font-semibold">{title}</h3>}
             {note && <p className="mt-0.5 max-w-[60ch] text-sm text-muted-foreground">{note}</p>}
           </div>
           {action}

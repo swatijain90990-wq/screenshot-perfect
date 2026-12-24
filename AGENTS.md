@@ -35,5 +35,8 @@ use the editor.
 - One route, `src/routes/$m.$s.$p.$v.tsx`, serves every screen; the open place lives in the URL, and `?from=` remembers which main module the shared System Health area was opened from.
 - Each sub-page names a layout kind (overview, table, queue, detail, analytics, history, settings, evidence, reports) rendered by `src/components/growth/views.tsx`; add a kind rather than a one-off page so screens stay consistent.
 - Screens show seeded sample records from `src/lib/growth/data.ts` (deterministic, so server and browser render the same); replace that module when real data arrives.
-- Workspaces use container queries (`@3xl:`), not screen breakpoints, because the sidebar changes the available width.
-- Visual tokens and the `glass`, `well`, `slab`, `key` utilities in `src/styles.css` are copied from the Software Vala reference design; keep them in step with it.
+- Workspaces use container queries (`@3xl:`), not screen breakpoints, because panes are resizable.
+- The shell in `src/components/growth/shell.tsx` mirrors the Software Vala Boss Panel reference (github.com/valaecosystem-blip/luxe-studio-design) piece for piece: wordmark header, 3D icon rail, numbered side panel, tab strip, icon page header with sub-page keys, AYRA on the right. Change only names, icons and content, never that layout, because it is the company's fixed global UI.
+- `src/styles.css` is the reference stylesheet unchanged plus a few additions at the end; never alter its tokens or the `glass`, `well`, `slab`, `key` utilities.
+- Mapping to the reference: header switcher = main modules, rail icons = submodules (System Health pinned last), side panel and tab strip = pages, header keys = sub-pages.
+- Submodule 3D icons are assets in `src/assets/icon-*.webp.asset.json`, mapped in `src/lib/growth/icons.ts`; new ones must match that slate, silver and mint 3D style.
