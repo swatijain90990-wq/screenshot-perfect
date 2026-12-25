@@ -10,11 +10,17 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ApiAyraSpeechRouteImport } from './routes/api/ayra.speech'
 import { Route as MSPVRouteImport } from './routes/$m.$s.$p.$v'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAyraSpeechRoute = ApiAyraSpeechRouteImport.update({
+  id: '/api/ayra/speech',
+  path: '/api/ayra/speech',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MSPVRoute = MSPVRouteImport.update({
@@ -25,27 +31,31 @@ const MSPVRoute = MSPVRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/api/ayra/speech': typeof ApiAyraSpeechRoute
   '/$m/$s/$p/$v': typeof MSPVRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/api/ayra/speech': typeof ApiAyraSpeechRoute
   '/$m/$s/$p/$v': typeof MSPVRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/api/ayra/speech': typeof ApiAyraSpeechRoute
   '/$m/$s/$p/$v': typeof MSPVRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/$m/$s/$p/$v'
+  fullPaths: '/' | '/api/ayra/speech' | '/$m/$s/$p/$v'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/$m/$s/$p/$v'
-  id: '__root__' | '/' | '/$m/$s/$p/$v'
+  to: '/' | '/api/ayra/speech' | '/$m/$s/$p/$v'
+  id: '__root__' | '/' | '/api/ayra/speech' | '/$m/$s/$p/$v'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ApiAyraSpeechRoute: typeof ApiAyraSpeechRoute
   MSPVRoute: typeof MSPVRoute
 }
 
@@ -56,6 +66,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/ayra/speech': {
+      id: '/api/ayra/speech'
+      path: '/api/ayra/speech'
+      fullPath: '/api/ayra/speech'
+      preLoaderRoute: typeof ApiAyraSpeechRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/$m/$s/$p/$v': {
@@ -70,6 +87,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ApiAyraSpeechRoute: ApiAyraSpeechRoute,
   MSPVRoute: MSPVRoute,
 }
 export const routeTree = rootRouteImport
