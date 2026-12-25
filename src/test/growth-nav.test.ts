@@ -48,3 +48,12 @@ describe("navigation architecture", () => {
     expect(find({ m: "seo", s: "nope", p: "x", v: "y" })).toBeUndefined();
   });
 });
+
+describe("AYRA's face", () => {
+  it("opens her mouth on vowels, rounds it on other letters and closes it on pauses", async () => {
+    const { mouthFor } = await import("@/components/growth/ayra");
+    expect(["a", "E", "i"].map(mouthFor)).toEqual(["ah", "ah", "ah"]);
+    expect(["o", "t", "r"].map(mouthFor)).toEqual(["oh", "oh", "oh"]);
+    expect([" ", "m", ".", ""].map(mouthFor)).toEqual(["closed", "closed", "closed", "closed"]);
+  });
+});

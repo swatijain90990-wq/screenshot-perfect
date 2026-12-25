@@ -2,6 +2,9 @@ import { ArrowUp, Brain, Copy, Eraser, Hand, History, KeyRound, ListChecks, Mic,
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import eyesClosed from "@/assets/ayra-eyes-closed.webp.asset.json";
+import listening from "@/assets/ayra-listening.webp.asset.json";
+import mouthAh from "@/assets/ayra-mouth-ah.webp.asset.json";
+import mouthOh from "@/assets/ayra-mouth-oh.webp.asset.json";
 import portrait from "@/assets/ayra-portrait.webp.asset.json";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -9,7 +12,19 @@ import { cn } from "@/lib/utils";
 
 import { preview } from "./kit";
 
+// Where each expression sits on the portrait, as a share of its width and height.
 const EYES = { left: "30.816%", top: "33.691%", width: "38.628%", height: "7.812%" };
+const MOUTH = { left: "38.194%", top: "45.166%", width: "23.438%", height: "10.01%" };
+
+export type Mode = "idle" | "listening" | "thinking" | "speaking";
+export type Mouth = "closed" | "ah" | "oh";
+
+/** The mouth she makes for one letter of what she is saying. */
+export function mouthFor(ch: string): Mouth {
+  if (/[aei]/i.test(ch)) return "ah";
+  if (/[\sbmp.,?!:;'"]/i.test(ch) || !ch) return "closed";
+  return "oh";
+}
 
 const TOOLS = [
   { id: "key", name: "Key", use: "Logins & Accounts", Icon: KeyRound },
@@ -44,7 +59,7 @@ export function AyraFace({ className }: { className?: string }) {
   );
 }
 
-function AyraFigure() {
+function AyraFigure({ mode, mouth }: { mode: Mode; mouth: Mouth }) {
   const [blink, setBlink] = useState(false);
   const figure = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -74,9 +89,31 @@ function AyraFigure() {
   }, []);
   return (
     <div className="ayra-frame">
-      <div ref={figure} className="ayra-figure">
+      <div
+        ref={figure}
+        data-mode={mode}
+        data-mouth={mouth}
+        className={cn("ayra-figure", mode === "thinking" && "ayra-think", mode === "speaking" && "ayra-talk")}
+      >
         <div className="ayra-breath">
           <img src={portrait.url} alt="AYRA, the AI CEO" fetchPriority="high" className="inset-0 size-full" draggable={false} />
+          <img
+            src={mouthOh.url}
+            alt=""
+            style={MOUTH}
+            className={cn("transition-opacity duration-75", mouth === "oh" ? "opacity-100" : "opacity-0")}
+          />
+          <img
+            src={mouthAh.url}
+            alt=""
+            style={MOUTH}
+            className={cn("transition-opacity duration-75", mouth === "ah" ? "opacity-100" : "opacity-0")}
+          />
+          <img
+            src={listening.url}
+            alt=""
+            className={cn("inset-0 size-full transition-opacity duration-500", mode === "listening" ? "opacity-100" : "opacity-0")}
+          />
           <img
             src={eyesClosed.url}
             alt=""
@@ -103,36 +140,72 @@ export function AyraPanel({ corner }: { corner?: ReactNode }) {
   const [auto, setAuto] = useState(true);
   const [running, setRunning] = useState(true);
   const [text, setText] = useState("");
+  const [mode, setMode] = useState<Mode>("idle");
+  const [mouth, setMouth] = useState<Mouth>("closed");
+  const timer = useRef(0);
   const box = useRef<HTMLDivElement>(null);
   const open = TOOLS.find((t) => t.id === tool);
   const updates = tab === "updates";
   useEffect(() => {
     box.current?.scrollTo({ top: updates ? box.current.scrollHeight : 0 });
-  }, [lines.length, updates]);
+  }, [lines.length, updates, mode]);
+  /** Back to her resting face, dropping any reaction still on its way. */
+  const rest = () => {
+    window.clearTimeout(timer.current);
+    window.clearInterval(timer.current);
+    setMode("idle");
+    setMouth("closed");
+  };
+  useEffect(
+    () => () => {
+      window.clearTimeout(timer.current);
+      window.clearInterval(timer.current);
+    },
+    [],
+  );
+  /** Her mouth follows the words, letter by letter, then closes. */
+  const speak = (words: string) => {
+    setMode("speaking");
+    const from = performance.now();
+    timer.current = window.setInterval(() => {
+      const pos = Math.floor(((performance.now() - from) / 1000) * 15);
+      if (pos > words.length) return rest();
+      setMouth(mouthFor(words.charAt(pos)));
+    }, 80);
+  };
   const send = (e: FormEvent) => {
     e.preventDefault();
     if (!text.trim()) return;
+    rest();
     setTool(null);
     setTab("updates");
-    setLines((l) => [...l, { who: "boss", text: text.trim() }, { who: "ayra", text: NOT_YET }]);
+    setLines((l) => [...l, { who: "boss", text: text.trim() }]);
     setText("");
+    if (!running) return setLines((l) => [...l, { who: "ayra", text: NOT_YET }]);
+    setMode("thinking");
+    timer.current = window.setTimeout(() => {
+      setLines((l) => [...l, { who: "ayra", text: NOT_YET }]);
+      speak(NOT_YET);
+    }, 1400);
   };
+  const state = running ? (auto ? "Ready, working in Auto" : "Ready") : "Stopped";
+  const say = mode === "thinking" ? "Working on it" : mode === "listening" ? "Listening" : state;
   const empty = updates ? !lines.length : cleared;
   const icon = "size-9 shrink-0 rounded-lg pointer-coarse:size-9";
   return (
     <aside aria-label="AYRA" data-tool={tool ?? undefined} className="ayra-panel h-full w-full overflow-hidden bg-navy-deep">
       <div className="flex h-11 items-center gap-2 border-b px-4">
         <h2 className="text-lg leading-none font-semibold tracking-tight">AYRA</h2>
-        <Tip text={running ? (auto ? "Ready, working in Auto" : "Ready") : "Stopped"}>
+        <Tip text={say}>
           <span
             role="status"
-            aria-label={running ? "Ready" : "Stopped"}
+            aria-label={say}
             className={cn("size-2 rounded-full", running ? "bg-mint" : "bg-destructive")}
           />
         </Tip>
         {corner && <span className="ml-auto">{corner}</span>}
       </div>
-      <AyraFigure />
+      <AyraFigure mode={mode} mouth={mouth} />
       <div role="group" aria-label="AYRA's tools" className="grid h-13 grid-cols-4 items-center gap-2 border-y px-2">
         {TOOLS.map(({ id, name, use, Icon }) => (
           <Tip key={id} text={`${name}: ${use}`}>
@@ -225,6 +298,13 @@ export function AyraPanel({ corner }: { corner?: ReactNode }) {
                     </p>
                   </li>
                 ))}
+                {mode === "thinking" && (
+                  <li aria-label="AYRA is working" className="level flex h-4 items-center gap-1">
+                    {[0, 140, 280].map((d) => (
+                      <span key={d} className="h-full w-1 rounded-full bg-mint" style={{ animationDelay: `${d}ms` }} />
+                    ))}
+                  </li>
+                )}
               </ol>
             ) : (
               !cleared && (
@@ -268,7 +348,10 @@ export function AyraPanel({ corner }: { corner?: ReactNode }) {
           <Button
             variant={running ? "secondary" : "default"}
             className="h-9 min-w-0 flex-1 rounded-lg px-2 pointer-coarse:h-9"
-            onClick={() => setRunning(!running)}
+            onClick={() => {
+              rest();
+              setRunning(!running);
+            }}
           >
             {running ? <Square className="size-3.5!" /> : <Play />}
             {running ? "Stop AYRA" : "Start AYRA"}
@@ -293,9 +376,21 @@ export function AyraPanel({ corner }: { corner?: ReactNode }) {
               <History />
             </Button>
           </Tip>
-          <Tip text="Voice: say it instead of typing">
-            <Button type="button" size="icon" variant="ghost" className={icon} aria-label="Voice" onClick={() => preview("Voice")}>
-              <Mic />
+          <Tip text={mode === "speaking" ? "Stop speaking" : mode === "listening" ? "Stop listening" : "Voice: say it instead of typing"}>
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className={cn(icon, mode === "listening" && "bg-lime text-ink hover:bg-lime")}
+              aria-label={mode === "listening" ? "Stop listening" : mode === "speaking" ? "Stop speaking" : "Voice"}
+              aria-pressed={mode === "listening"}
+              onClick={() => {
+                const idle = mode === "idle";
+                rest();
+                if (idle) setMode("listening");
+              }}
+            >
+              {mode === "speaking" ? <Square /> : <Mic />}
             </Button>
           </Tip>
           <Button type="submit" size="icon" className={cn(icon, "ml-1")} aria-label="Send" disabled={!text.trim()}>
