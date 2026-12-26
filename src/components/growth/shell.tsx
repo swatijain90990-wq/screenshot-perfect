@@ -1,6 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowUpRight, ChevronRight, Home, LayoutGrid, MoreHorizontal, Pause, Play, Search, TrendingUp, UsersRound, X } from "lucide-react";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { toast } from "sonner";
 import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
 
 import badge from "@/assets/software-vala-badge.png.asset.json";
@@ -32,8 +33,8 @@ import { ALL_PAGES, BRAND, MAIN_MODULES, MODULES, place, type Found, type Kind, 
 import { cn } from "@/lib/utils";
 
 import { AyraFace, AyraPanel } from "./ayra";
-import { AiPulse, Glass, Loading, preview, Status, Timeline } from "./kit";
-import { Choice, Workspace as Body } from "./views";
+import { AiPulse, Glass, Loading, Status, Timeline, useKept } from "./kit";
+import { Choice, ExportPreview, exportView, Workspace as Body } from "./views";
 
 export type From = "seo" | "leads" | undefined;
 type Home = "seo" | "leads";
@@ -288,7 +289,9 @@ function HomeView({ home, askAyra }: { home: Home; askAyra: () => void }) {
           <div className="flex items-end justify-between gap-5">
             <div className="min-w-0">
               <p className="font-semibold">System on</p>
-              <p className="text-sm text-muted-foreground">2 modules, 16 submodules, 92 pages</p>
+              <p className="text-sm text-muted-foreground">
+                {MAIN_MODULES.length} modules, {MAIN_MODULES.reduce((n, m) => n + m.subs.length, 0)} submodules, {ALL_PAGES.length} pages
+              </p>
             </div>
             <p className="shrink-0 text-right">
               <span className="mb-3 block text-sm leading-tight text-muted-foreground">
@@ -431,19 +434,33 @@ function HomeView({ home, askAyra }: { home: Home; askAyra: () => void }) {
 }
 
 /** A page: its 3D icon, its name, its sub-pages, then the sub-page's workspace. */
-function PageView({ at, from }: { at: Found; from: From }) {
+function PageView({ at, from, record }: { at: Found; from: From; record: number | undefined }) {
   const navigate = useNavigate();
-  const [agents, setAgents] = useState<Record<string, "running" | "paused" | "stopped">>({});
+  const [agents, setAgents] = useKept<Record<string, "running" | "paused" | "stopped">>("agents", {});
+  const [runs, setRuns] = useKept<Record<string, string>>("runs", {});
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const ran = runs[at.page.id];
+  const run = () => {
+    setAgent("running");
+    setBusy(true);
+  };
   const agent = agents[at.page.id] ?? "running";
   const setAgent = (s: "running" | "paused" | "stopped") => setAgents((a) => ({ ...a, [at.page.id]: s }));
   const here = (v: string): Place => ({ m: at.module.id, s: at.sub.id, p: at.page.id, v });
   const keep = at.module.shared && from ? { from } : {};
   useEffect(() => {
     if (!busy) return;
-    const t = window.setTimeout(() => setBusy(false), 900);
+    const page = at.page;
+    const t = window.setTimeout(() => {
+      setBusy(false);
+      setRuns((r) => ({ ...r, [page.id]: new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(new Date()) }));
+      toast.success("Run finished", { description: `${page.name} was checked again.` });
+    }, 900);
     return () => window.clearTimeout(t);
+    // Only a new run starts the wait; the page it belongs to is read when it starts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busy]);
   const crumbs = [
     { name: at.module.short, to: place(at.module.id) },
@@ -495,15 +512,9 @@ function PageView({ at, from }: { at: Found; from: From }) {
       </header>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <AiPulse state={agent} />
+        {ran && <span className="text-sm text-muted-foreground">Last run {ran}</span>}
         <span className="flex-1" />
-        <Button
-          size="sm"
-          onClick={() => {
-            setAgent("running");
-            setBusy(true);
-            preview("Run Now");
-          }}
-        >
+        <Button size="sm" disabled={busy} onClick={run}>
           <Play aria-hidden /> Run Now
         </Button>
         {agent === "running" ? (
@@ -523,9 +534,11 @@ function PageView({ at, from }: { at: Found; from: From }) {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-48">
             <DropdownMenuItem onSelect={() => setStopping(true)}>Stop</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => preview("Retry")}>Retry</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => preview("Preview")}>Preview</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => preview("Export")}>Export</DropdownMenuItem>
+            <DropdownMenuItem disabled={busy} onSelect={run}>
+              Retry
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setPreviewing(true)}>Preview</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => exportView(at)}>Export</DropdownMenuItem>
             <DropdownMenuSeparator />
             {shortcuts.map(([kind, name]) => {
               const v = at.page.subs.find((s) => s.kind === kind);
@@ -541,8 +554,9 @@ function PageView({ at, from }: { at: Found; from: From }) {
         </DropdownMenu>
       </div>
       <div key={`${at.page.id}/${at.view.id}`} className="view-in">
-        {busy ? <Loading /> : <Body at={at} from={from} />}
+        {busy ? <Loading /> : <Body at={at} from={from} record={record} />}
       </div>
+      <ExportPreview at={at} title={`${at.page.name}: ${at.view.name}`} open={previewing} onClose={() => setPreviewing(false)} />
       <AlertDialog open={stopping} onOpenChange={setStopping}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -636,7 +650,7 @@ function CommandCenter({ open, onOpenChange, home }: { open: boolean; onOpenChan
 /** The overview and the pages are separate routes; this keeps the panels as they were across them. */
 const kept: { panel: string | null; ayra: boolean } = { panel: null, ayra: true };
 
-function Layout({ at, from }: { at: Found | undefined; from: From }) {
+function Layout({ at, from, record }: { at: Found | undefined; from: From; record: number | undefined }) {
   const desktop = useWide(900);
   const roomy = useWide(1240);
   const home: Home = at && !at.module.shared ? (at.module.id as Home) : (from ?? "seo");
@@ -687,7 +701,7 @@ function Layout({ at, from }: { at: Found | undefined; from: From }) {
       onGo={() => !roomy && setPanel(null)}
     />
   );
-  const view = at ? <PageView at={at} from={from} /> : <HomeView home={home} askAyra={() => (desktop ? setAyraOpen(true) : setAyraPhone(true))} />;
+  const view = at ? <PageView at={at} from={from} record={record} /> : <HomeView home={home} askAyra={() => (desktop ? setAyraOpen(true) : setAyraPhone(true))} />;
   const center = <CommandCenter open={searching} onOpenChange={setSearching} home={home} />;
 
   if (!desktop) {
@@ -840,10 +854,29 @@ function Layout({ at, from }: { at: Found | undefined; from: From }) {
   );
 }
 
-export function Shell({ at, from }: { at?: Found; from: From }) {
+export function Shell({ at, from, record }: { at?: Found; from: From; record?: number | undefined }) {
   return (
     <Frame>
-      <Layout at={at} from={from} />
+      <Layout at={at} from={from} record={record} />
+    </Frame>
+  );
+}
+
+/** Shown for any address that names no module, page or sub-page. */
+export function Missing() {
+  return (
+    <Frame>
+      <div className="grid h-full place-items-center p-6">
+        <div className="glass max-w-md rounded-2xl p-8 text-center">
+          <h1 className="text-2xl font-semibold">This page does not exist</h1>
+          <p className="mt-2 text-muted-foreground">The address does not match any module, page or sub-page.</p>
+          <Button asChild className="mt-6">
+            <Link to="/" search={{}}>
+              Go to the start
+            </Link>
+          </Button>
+        </div>
+      </div>
     </Frame>
   );
 }

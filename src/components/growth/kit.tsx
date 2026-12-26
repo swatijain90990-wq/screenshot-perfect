@@ -1,5 +1,5 @@
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, Inbox, RefreshCw, Search } from "lucide-react";
-import { type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,20 @@ import { type Cell, type Kpi, type Tone } from "@/lib/growth/data";
 import { toneOf } from "@/lib/growth/data";
 import { cn } from "@/lib/utils";
 
-/** Buttons are designed but not wired yet; this says so instead of pretending. */
+const store = new Map<string, unknown>();
+
+/** Like useState, but the value is still there when the screen is left and opened again. Lasts until the tab reloads. */
+export function useKept<T>(key: string, initial: T): [T, (next: T | ((prev: T) => T)) => void] {
+  const [, redraw] = useState(0);
+  const read = () => (store.has(key) ? (store.get(key) as T) : initial);
+  const set = (next: T | ((prev: T) => T)) => {
+    store.set(key, typeof next === "function" ? (next as (prev: T) => T)(read()) : next);
+    redraw((n) => n + 1);
+  };
+  return [read(), set];
+}
+
+/** For the few controls that need a system behind them that is not built; this says so instead of pretending. */
 export function preview(action: string) {
   toast(`${action}`, {
     description: "This is the design of the control. It will act once the system behind it is built.",
@@ -121,12 +134,13 @@ export function KpiCard({ kpi }: { kpi: Kpi }) {
 
 export function AreaChart({ values, labels }: { values: number[]; labels: string[] }) {
   const d = path(values, 600, 180);
+  const fill = useId();
   return (
     <div>
       <div className="well rounded-xl p-3">
         <svg viewBox="0 0 600 180" preserveAspectRatio="none" role="img" aria-label="Trend chart" className="h-48 w-full">
           <defs>
-            <linearGradient id="area-fill" x1="0" y1="0" x2="0" y2="1">
+            <linearGradient id={fill} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0" stopColor="var(--mint)" stopOpacity="0.35" />
               <stop offset="1" stopColor="var(--mint)" stopOpacity="0" />
             </linearGradient>
@@ -134,7 +148,7 @@ export function AreaChart({ values, labels }: { values: number[]; labels: string
           {[45, 90, 135].map((y) => (
             <line key={y} x1="0" x2="600" y1={y} y2={y} stroke="var(--border)" vectorEffect="non-scaling-stroke" />
           ))}
-          <path d={`${d} L600,180 L0,180 Z`} fill="url(#area-fill)" />
+          <path d={`${d} L600,180 L0,180 Z`} fill={`url(#${fill})`} />
           <path d={d} fill="none" stroke="var(--mint)" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
         </svg>
       </div>

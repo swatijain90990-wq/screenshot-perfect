@@ -1,14 +1,18 @@
-import { createFileRoute, notFound, Link, type ErrorComponentProps } from "@tanstack/react-router";
+import { createFileRoute, notFound, type ErrorComponentProps } from "@tanstack/react-router";
 
 import { ErrorState } from "@/components/growth/kit";
-import { Frame, Shell } from "@/components/growth/shell";
-import { Button } from "@/components/ui/button";
+import { Frame, Missing, Shell } from "@/components/growth/shell";
 import { BRAND, find } from "@/lib/growth/nav";
 
 export const Route = createFileRoute("/$m/$s/$p/$v")({
-  validateSearch: (search): { from?: "seo" | "leads" } => {
+  // from: the main module System Health was opened from. r: the record a details sub-page opens on.
+  validateSearch: (search): { from?: "seo" | "leads"; r?: number } => {
     const from = search["from"];
-    return from === "seo" || from === "leads" ? { from } : {};
+    const r = Number(search["r"]);
+    return {
+      ...(from === "seo" || from === "leads" ? { from } : {}),
+      ...(search["r"] !== undefined && Number.isInteger(r) && r >= 0 ? { r } : {}),
+    };
   },
   loader: ({ params }) => {
     if (!find(params)) throw notFound();
@@ -36,25 +40,9 @@ export const Route = createFileRoute("/$m/$s/$p/$v")({
 
 function Page() {
   const at = find(Route.useParams());
-  const { from } = Route.useSearch();
+  const { from, r } = Route.useSearch();
   if (!at) return <Missing />;
-  return <Shell at={at} from={from} />;
-}
-
-function Missing() {
-  return (
-    <Frame>
-      <div className="grid h-full place-items-center p-6">
-        <div className="glass max-w-md rounded-2xl p-8 text-center">
-          <h1 className="text-2xl font-semibold">This page does not exist</h1>
-          <p className="mt-2 text-muted-foreground">The address does not match any module, page or sub-page.</p>
-          <Button asChild className="mt-6">
-            <Link to="/" search={{}}>Go to the start</Link>
-          </Button>
-        </div>
-      </div>
-    </Frame>
-  );
+  return <Shell at={at} from={from} record={r} />;
 }
 
 function Broken({ reset }: ErrorComponentProps) {

@@ -83,12 +83,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "SEO & Lead Manager" },
       { name: "description", content: "Global SEO, revenue intelligence and autonomous lead generation in one place." },
-      { name: "author", content: "Lovable" },
       { property: "og:title", content: "SEO & Lead Manager" },
       { property: "og:description", content: "Global SEO, revenue intelligence and autonomous lead generation in one place." },
       { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:site", content: "@Lovable" },
+      { name: "twitter:card", content: "summary" },
     ],
     links: [
       {

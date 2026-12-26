@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { Bot, Download, Eye, FileBarChart, FileSearch } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
+import { toast } from "sonner";
 
 import {
   AlertDialog,
@@ -26,7 +27,8 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { dataset, kpis, pick, rng, rows, series, WHEN, type Row } from "@/lib/growth/data";
-import { type Found, type Kind } from "@/lib/growth/nav";
+import { saveCsv } from "@/lib/growth/export";
+import { slug, type Found, type Kind } from "@/lib/growth/nav";
 import { cn } from "@/lib/utils";
 
 import {
@@ -39,14 +41,34 @@ import {
   Glass,
   KpiCard,
   Pill,
-  preview,
   SearchBar,
   Status,
   Timeline,
+  useKept,
   type Event,
 } from "./kit";
 
-type Props = { at: Found; from: "seo" | "leads" | undefined };
+type Props = { at: Found; from: "seo" | "leads" | undefined; record?: number | undefined };
+
+/** How many sample records a page holds; every sub-page of a page reads the same ones. */
+const RECORDS = 24;
+const recordsOf = (at: Found) => rows(at.view.data, at.page.id, RECORDS);
+
+/** Downloads records as a spreadsheet file and says so. */
+function exportCsv(name: string, header: string[], lines: string[][]) {
+  const file = `${slug(name)}.csv`;
+  saveCsv(file, header, lines);
+  toast.success("Export downloaded", { description: `${lines.length} rows saved as ${file}.` });
+}
+
+/** Downloads every record of the open sub-page. */
+export function exportView(at: Found, name = `${at.page.name} ${at.view.name}`) {
+  exportCsv(
+    name,
+    dataset(at.view.data).cols.map((c) => c.label),
+    recordsOf(at).map((r) => r.cells.map((c) => c.text)),
+  );
+}
 
 const RANGES = [
   { id: "7", name: "7 days", labels: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] },
@@ -115,12 +137,12 @@ function target(at: Found, kind: Kind) {
   return v ? { m: at.module.id, s: at.sub.id, p: at.page.id, v: v.id } : undefined;
 }
 
-function Jump({ at, from, kind, children }: Props & { kind: Kind; children: ReactNode }) {
+function Jump({ at, from, kind, record, children }: Props & { kind: Kind; children: ReactNode }) {
   const to = target(at, kind);
   if (!to) return null;
   return (
     <Button asChild variant="outline" size="sm">
-      <Link to="/$m/$s/$p/$v" params={to} search={from ? { from } : {}}>
+      <Link to="/$m/$s/$p/$v" params={to} search={{ ...(from ? { from } : {}), ...(record === undefined ? {} : { r: record }) }}>
         {children}
       </Link>
     </Button>
@@ -137,7 +159,7 @@ function DataTable({
   compact?: boolean;
   cols: { label: string; i: number }[];
   list: Row[];
-  onOpen: (r: Row) => void;
+  onOpen?: (r: Row) => void;
   extra?: { label: string; render: (r: Row) => ReactNode };
 }) {
   return (
@@ -165,7 +187,7 @@ function DataTable({
                 if (!cell) return <td key={c.label} />;
                 return (
                   <td key={c.label} className="max-w-[18rem] py-3 pr-4 align-middle">
-                    {ci === 0 ? (
+                    {ci === 0 && onOpen ? (
                       <button
                         type="button"
                         onClick={() => onOpen(r)}
@@ -191,6 +213,8 @@ function DataTable({
 /** The side panel that opens for one record. */
 function RecordPanel({ row, at, from, onClose }: Props & { row: Row | undefined; onClose: () => void }) {
   const set = dataset(at.view.data);
+  // The details sub-page opens on this same record when it reads the same records.
+  const same = at.page.subs.find((s) => s.kind === "detail")?.data === at.view.data;
   return (
     <Sheet open={!!row} onOpenChange={(o) => !o && onClose()}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-md">
@@ -217,7 +241,7 @@ function RecordPanel({ row, at, from, onClose }: Props & { row: Row | undefined;
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Jump at={at} from={from} kind="detail">
+              <Jump at={at} from={from} kind="detail" record={same ? row.id : undefined}>
                 <Eye aria-hidden /> View Details
               </Jump>
               <Jump at={at} from={from} kind="evidence">
@@ -235,7 +259,7 @@ function Overview({ at, from }: Props) {
   const [range, setRange] = useState("30");
   const seed = `${at.page.id}:${at.view.id}`;
   const set = dataset(at.view.data);
-  const top = useMemo(() => rows(at.view.data, seed, 5), [at.view.data, seed]);
+  const top = useMemo(() => recordsOf(at).slice(0, 5), [at]);
   const labels = RANGES.find((r) => r.id === range)?.labels ?? [];
   const [open, setOpen] = useState<Row>();
   const split = set.cols.find((c) => c.type === "b" || c.type === "p");
@@ -291,12 +315,12 @@ const PER_PAGE = 8;
 function TableView({ at, from, queue }: Props & { queue?: boolean }) {
   const set = dataset(at.view.data);
   const seed = `${at.page.id}:${at.view.id}`;
-  const all = useMemo(() => rows(at.view.data, seed, 24), [at.view.data, seed]);
+  const all = useMemo(() => recordsOf(at), [at]);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState("all");
   const [page, setPage] = useState(0);
   const [open, setOpen] = useState<Row>();
-  const [decided, setDecided] = useState<Record<number, string>>({});
+  const [decided, setDecided] = useKept<Record<number, string>>(`decided:${seed}`, {});
   const [rejecting, setRejecting] = useState<Row>();
 
   // In a queue the decision column replaces the record's own approval status.
@@ -326,7 +350,18 @@ function TableView({ at, from, queue }: Props & { queue?: boolean }) {
           : `${shown.length} ${shown.length === 1 ? set.one : set.many}`
       }
       action={
-        <Button variant="outline" size="sm" onClick={() => preview("Export")}>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={shown.length === 0}
+          onClick={() =>
+            exportCsv(
+              `${at.page.name} ${at.view.name}`,
+              [...cols.map((c) => c.label), ...(queue ? ["Decision"] : [])],
+              shown.map((r) => [...cols.map((c) => r.cells[c.i]?.text ?? ""), ...(queue ? [state(r)] : [])]),
+            )
+          }
+        >
           <Download aria-hidden /> Export
         </Button>
       }
@@ -446,11 +481,11 @@ function TableView({ at, from, queue }: Props & { queue?: boolean }) {
   );
 }
 
-function Detail({ at, from }: Props) {
+function Detail({ at, from, record }: Props) {
   const set = dataset(at.view.data);
   const seed = `${at.page.id}:${at.view.id}`;
-  const list = useMemo(() => rows(at.view.data, seed, 6), [at.view.data, seed]);
-  const [id, setId] = useState("0");
+  const list = useMemo(() => recordsOf(at), [at]);
+  const [id, setId] = useState(String(record ?? 0));
   const row = list.find((r) => String(r.id) === id) ?? list[0]!;
   const r = rng(`${seed}:${id}`);
   const factors = ["Demand", "Fit", "Confidence", "Freshness"].map((name) => ({
@@ -499,7 +534,17 @@ function Detail({ at, from }: Props) {
             <Jump at={at} from={from} kind="history">
               History
             </Jump>
-            <Button variant="outline" size="sm" onClick={() => preview("Export")}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                exportCsv(
+                  `${at.page.name} ${row.cells[0]?.text ?? set.one}`,
+                  set.cols.map((c) => c.label),
+                  [row.cells.map((c) => c.text)],
+                )
+              }
+            >
               <Download aria-hidden /> Export
             </Button>
           </div>
@@ -638,78 +683,112 @@ function History({ at }: Props) {
   );
 }
 
+type Prefs = {
+  country: string;
+  language: string;
+  schedule: string;
+  score: number;
+  confidence: number;
+  auto: boolean;
+  ask: boolean;
+  notify: boolean;
+};
+const DEFAULTS: Prefs = {
+  country: "All countries",
+  language: "All languages",
+  schedule: "Every hour",
+  score: 55,
+  confidence: 70,
+  auto: true,
+  ask: true,
+  notify: false,
+};
+
 function Settings({ at }: Props) {
   const set = dataset(at.view.data);
   const seed = `${at.page.id}:${at.view.id}`;
+  const [saved, setSaved] = useKept<Prefs>(`settings:${seed}`, DEFAULTS);
+  const [draft, setDraft] = useState(saved);
+  const put = (change: Partial<Prefs>) => setDraft((d) => ({ ...d, ...change }));
+  const differs = (a: Prefs, b: Prefs) => JSON.stringify(a) !== JSON.stringify(b);
+  const selects = [
+    ["country", "Countries", ["All countries", ...pick("country", seed, 5)]],
+    ["language", "Languages", ["All languages", ...pick("lang", seed, 5)]],
+    ["schedule", "Schedule", ["Every hour", "Every 6 hours", "Every day", "Every week"]],
+  ] as const;
+  const sliders = [
+    ["score", "Minimum score to show"],
+    ["confidence", "Minimum confidence to act"],
+  ] as const;
   const toggles = [
-    ["Run automatically", `The AI keeps ${set.many} up to date without being asked.`, true],
-    ["Ask before changes go live", "Anything that changes a public page waits for approval.", true],
-    ["Notify me about important changes", "A notification appears in the bell at the top.", false],
+    ["auto", "Run automatically", `The AI keeps ${set.many} up to date without being asked.`],
+    ["ask", "Ask before changes go live", "Anything that changes a public page waits for approval."],
+    ["notify", "Notify me about important changes", "A note appears in AYRA Updates."],
   ] as const;
   return (
     <div className="grid gap-4 @4xl:grid-cols-2">
       <Glass title="Scope" note={`Which ${set.many} this page covers.`}>
         <div className="grid gap-4">
-          {[
-            ["Countries", ["All countries", ...pick("country", seed, 5)]],
-            ["Languages", ["All languages", ...pick("lang", seed, 5)]],
-            ["Schedule", ["Every hour", "Every 6 hours", "Every day", "Every week"]],
-          ].map(([label, opts]) => {
-            const name = label as string;
-            const list = opts as string[];
-            return (
-              <div key={name} className="grid gap-1.5">
-                <Label htmlFor={`set-${name}`}>{name}</Label>
-                <Select defaultValue={list[0] ?? ""}>
-                  <SelectTrigger id={`set-${name}`}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {list.map((o) => (
-                      <SelectItem key={o} value={o}>
-                        {o}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            );
-          })}
+          {selects.map(([key, name, list]) => (
+            <div key={key} className="grid gap-1.5">
+              <Label htmlFor={`set-${key}`}>{name}</Label>
+              <Select value={draft[key]} onValueChange={(v) => put({ [key]: v })}>
+                <SelectTrigger id={`set-${key}`}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {list.map((o) => (
+                    <SelectItem key={o} value={o}>
+                      {o}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          ))}
         </div>
       </Glass>
       <div className="grid content-start gap-4">
         <Glass title="Thresholds">
           <div className="grid gap-6">
-            {[
-              ["Minimum score to show", 55],
-              ["Minimum confidence to act", 70],
-            ].map(([label, v]) => (
-              <div key={label as string} className="grid gap-3">
-                <Label>{label}</Label>
-                <Slider aria-label={label as string} defaultValue={[v as number]} max={100} step={5} />
+            {sliders.map(([key, label]) => (
+              <div key={key} className="grid gap-3">
+                <Label className="flex justify-between">
+                  {label} <span className="tabular-nums text-muted-foreground">{draft[key]}</span>
+                </Label>
+                <Slider aria-label={label} value={[draft[key]]} onValueChange={([v]) => put({ [key]: v ?? draft[key] })} max={100} step={5} />
               </div>
             ))}
           </div>
         </Glass>
         <Glass title="Behaviour">
           <ul className="grid gap-4">
-            {toggles.map(([title, detail, on]) => (
-              <li key={title} className="flex items-center gap-4">
-                <label htmlFor={`sw-${title}`} className="min-w-0 flex-1 cursor-pointer">
+            {toggles.map(([key, title, detail]) => (
+              <li key={key} className="flex items-center gap-4">
+                <label htmlFor={`sw-${key}`} className="min-w-0 flex-1 cursor-pointer">
                   <span className="block text-sm font-medium">{title}</span>
                   <span className="block text-sm text-muted-foreground">{detail}</span>
                 </label>
-                <Switch id={`sw-${title}`} defaultChecked={on} />
+                <Switch id={`sw-${key}`} checked={draft[key]} onCheckedChange={(on) => put({ [key]: on })} />
               </li>
             ))}
           </ul>
         </Glass>
       </div>
-      <div className="flex gap-2 @4xl:col-span-2">
-        <Button onClick={() => preview("Save settings")}>Save settings</Button>
-        <Button variant="ghost" onClick={() => preview("Reset to defaults")}>
+      <div className="flex flex-wrap items-center gap-2 @4xl:col-span-2">
+        <Button
+          disabled={!differs(draft, saved)}
+          onClick={() => {
+            setSaved(draft);
+            toast.success("Settings saved", { description: "They are kept until this tab is reloaded." });
+          }}
+        >
+          Save settings
+        </Button>
+        <Button variant="ghost" disabled={!differs(draft, DEFAULTS)} onClick={() => setDraft(DEFAULTS)}>
           Reset to defaults
         </Button>
+        {differs(draft, saved) && <span className="text-sm text-muted-foreground">You have changes that are not saved.</span>}
       </div>
     </div>
   );
@@ -718,7 +797,7 @@ function Settings({ at }: Props) {
 function Evidence({ at }: Props) {
   const set = dataset(at.view.data);
   const seed = `${at.page.id}:${at.view.id}`;
-  const list = useMemo(() => rows(at.view.data, seed, 6), [at.view.data, seed]);
+  const list = useMemo(() => recordsOf(at).slice(0, 6), [at]);
   const domains = pick("domain", seed, 6);
   const types = ["Web page", "Results page snapshot", "Business registry", "News article", "Job post", "Data provider"];
   const r = rng(seed);
@@ -763,9 +842,39 @@ function Evidence({ at }: Props) {
   );
 }
 
+/** The first rows of the file an export would produce, with the export itself one press away. */
+export function ExportPreview({ at, title, open, onClose }: { at: Found; title: string; open: boolean; onClose: () => void }) {
+  const set = dataset(at.view.data);
+  const list = useMemo(() => recordsOf(at), [at]);
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-3xl">
+        <DialogHeader>
+          <DialogTitle className="text-xl">{title}</DialogTitle>
+          <DialogDescription>
+            The first 6 of {list.length} {set.many} in this file.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="well overflow-hidden rounded-xl px-5 py-1">
+          <DataTable cols={set.cols.map((c, i) => ({ label: c.label, i }))} list={list.slice(0, 6)} />
+        </div>
+        <Button
+          className="justify-self-end"
+          onClick={() => {
+            exportView(at, title);
+            onClose();
+          }}
+        >
+          <Download aria-hidden /> Export
+        </Button>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function Reports({ at }: Props) {
   const names = ["Weekly summary", "Monthly performance", "Country comparison", "Executive overview", "Full data export"];
-  const formats = ["PDF", "PDF", "XLSX", "PDF", "CSV"];
+  const [open, setOpen] = useState<string>();
   return (
     <Glass title={at.view.name} note="Ready-made reports. Preview one on screen or export it as a file.">
       <ul>
@@ -778,21 +887,20 @@ function Reports({ at }: Props) {
               <p className="font-medium">
                 {at.page.name}: {n}
               </p>
-              <p className="text-sm text-muted-foreground">
-                {formats[i]} · Last generated {WHEN[i + 3]}
-              </p>
+              <p className="text-sm text-muted-foreground">CSV · Last generated {WHEN[i + 3]}</p>
             </div>
             <div className="flex gap-2">
-              <Button variant="ghost" size="sm" onClick={() => preview("Preview")}>
+              <Button variant="ghost" size="sm" aria-label={`Preview ${n}`} onClick={() => setOpen(n)}>
                 <Eye aria-hidden /> Preview
               </Button>
-              <Button variant="outline" size="sm" onClick={() => preview("Export")}>
+              <Button variant="outline" size="sm" aria-label={`Export ${n}`} onClick={() => exportView(at, `${at.page.name} ${n}`)}>
                 <Download aria-hidden /> Export
               </Button>
             </div>
           </li>
         ))}
       </ul>
+      <ExportPreview at={at} title={`${at.page.name}: ${open ?? ""}`} open={!!open} onClose={() => setOpen(undefined)} />
     </Glass>
   );
 }
