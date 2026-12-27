@@ -26,7 +26,7 @@ import {
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
-import { dataset, kpis, pick, rng, rows, series, WHEN, type Row } from "@/lib/growth/data";
+import { dataset, kpis, pick, rng, rows, series, WHEN, type DataSet, type Row } from "@/lib/growth/data";
 import { saveCsv } from "@/lib/growth/export";
 import { slug, type Found, type Kind } from "@/lib/growth/nav";
 import { cn } from "@/lib/utils";
@@ -68,6 +68,14 @@ export function exportView(at: Found, name = `${at.page.name} ${at.view.name}`) 
     dataset(at.view.data).cols.map((c) => c.label),
     recordsOf(at).map((r) => r.cells.map((c) => c.text)),
   );
+}
+
+/** The first few values of a record as one sentence, so sample notes speak about the record they sit on. */
+function gist(set: DataSet, row: Row) {
+  return set.cols
+    .slice(1, 4)
+    .flatMap((c, i) => (row.cells[i + 1]?.text ? [`${c.label.toLowerCase()} ${row.cells[i + 1]!.text}`] : []))
+    .join(", ");
 }
 
 const RANGES = [
@@ -237,7 +245,7 @@ function RecordPanel({ row, at, from, onClose }: Props & { row: Row | undefined;
                 <Bot aria-hidden className="size-4 text-mint" /> AI summary
               </p>
               <p className="text-muted-foreground">
-                A short explanation of why this {set.one} matters and what to do next will appear here.
+                {row.cells[0]?.text}: {gist(set, row)}. This is a sample note; AI-written advice needs live data.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -556,8 +564,7 @@ function Detail({ at, from, record }: Props) {
       <div className="grid content-start gap-4">
         <Glass title="AI summary">
           <p className="text-sm text-muted-foreground">
-            A short, plain explanation of this {set.one} will appear here: what the AI found, why it matters and the
-            recommended next step.
+            {row.cells[0]?.text}: {gist(set, row)}. This is a sample note; AI-written advice needs live data.
           </p>
         </Glass>
         <Glass title="What drives the score">
@@ -801,12 +808,13 @@ function Evidence({ at }: Props) {
   const domains = pick("domain", seed, 6);
   const types = ["Web page", "Results page snapshot", "Business registry", "News article", "Job post", "Data provider"];
   const r = rng(seed);
+  const confs = list.map(() => Math.round(62 + r() * 36));
   const [open, setOpen] = useState<number>();
   const shown = open === undefined ? undefined : list[open];
   return (
     <div className="grid gap-4 @3xl:grid-cols-2 @6xl:grid-cols-3">
       {list.map((row, i) => {
-        const conf = Math.round(62 + r() * 36);
+        const conf = confs[i] ?? 0;
         return (
           <Glass key={row.id} className="grid content-start gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -815,7 +823,7 @@ function Evidence({ at }: Props) {
             </div>
             <h3 className="font-semibold break-words">{row.cells[0]?.text}</h3>
             <p className="well rounded-lg p-3 text-sm text-muted-foreground">
-              The exact text or figure that supports this {set.one} is quoted here, as it appeared at the source.
+              "{row.cells[0]?.text}: {gist(set, row)}." Sample quote for this {set.one}.
             </p>
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <span className="truncate text-muted-foreground">{domains[i]}</span>
@@ -833,9 +841,21 @@ function Evidence({ at }: Props) {
             <DialogTitle className="text-xl">{shown?.cells[0]?.text}</DialogTitle>
             <DialogDescription>Evidence snapshot from {domains[open ?? 0]}</DialogDescription>
           </DialogHeader>
-          <div className="well grid h-48 place-items-center rounded-xl text-sm text-muted-foreground">
-            The saved copy of the source appears here.
-          </div>
+          {shown && open !== undefined && (
+            <div className="grid gap-4 @container">
+              <Facts
+                items={[
+                  { label: "Source", value: domains[open] ?? "" },
+                  { label: "Type", value: types[open % types.length] ?? "" },
+                  { label: "Captured", value: WHEN[open + 2] ?? "" },
+                  { label: "Confidence", value: `${confs[open] ?? 0}%` },
+                ]}
+              />
+              <p className="well rounded-xl p-4 text-sm text-muted-foreground">
+                "{shown.cells[0]?.text}: {gist(set, shown)}." Sample quote; saved copies of real sources need live data.
+              </p>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>

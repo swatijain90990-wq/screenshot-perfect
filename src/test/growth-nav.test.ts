@@ -57,3 +57,12 @@ describe("AYRA's face", () => {
     expect([" ", "m", ".", ""].map(mouthFor)).toEqual(["closed", "closed", "closed", "closed"]);
   });
 });
+
+describe("spreadsheet export", () => {
+  it("quotes values that hold commas, quotes or line breaks", async () => {
+    const { toCsv } = await import("@/lib/growth/export");
+    expect(toCsv(["Name", "Note"], [["Acme, Inc", 'said "hi"'], ["Plain", "ok"]])).toBe(
+      'Name,Note\r\n"Acme, Inc","said ""hi"""\r\nPlain,ok',
+    );
+  });
+});

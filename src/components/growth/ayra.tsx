@@ -1,5 +1,7 @@
 import { ArrowUp, Brain, Copy, Eraser, Hand, History, KeyRound, ListChecks, Mic, Paperclip, Play, Square, X, Zap } from "lucide-react";
+import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { toast } from "sonner";
 
 import eyesClosed from "@/assets/ayra-eyes-closed.webp.asset.json";
 import listening from "@/assets/ayra-listening.webp.asset.json";
@@ -7,10 +9,13 @@ import mouthAh from "@/assets/ayra-mouth-ah.webp.asset.json";
 import mouthOh from "@/assets/ayra-mouth-oh.webp.asset.json";
 import portrait from "@/assets/ayra-portrait.webp.asset.json";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { askAyra, hearAyra } from "@/lib/growth/ayra.functions";
 import { cn } from "@/lib/utils";
 
-import { preview } from "./kit";
+import { preview, useKept } from "./kit";
 
 // Where each expression sits on the portrait, as a share of its width and height.
 const EYES = { left: "30.816%", top: "33.691%", width: "38.628%", height: "7.812%" };
@@ -126,70 +131,201 @@ function AyraFigure({ mode, mouth }: { mode: Mode; mouth: Mouth }) {
   );
 }
 
-type Line = { who: "boss" | "ayra"; text: string };
-const NOT_YET = "I am not connected yet. This panel shows how I will look and answer once my brain is built.";
+/** note: something the panel says about itself, such as a failure; it is never sent to the AI as her own words. */
+type Line = { who: "boss" | "ayra"; text: string; note?: true };
+const HELLO: Line[] = [{ who: "ayra", text: "38 prospects are waiting for your review, and the weekly SEO growth report is ready." }];
+const STOPPED = "I am stopped. Press Start AYRA and I will answer.";
+const FAILED = "AYRA could not answer just now. Try again.";
+/** The longest voice message she listens to in one go. */
+const LISTEN_MS = 60_000;
 
 /** AYRA's zone, top to bottom: name, her picture, four tools, her output, mode and start, message box. */
 export function AyraPanel({ corner }: { corner?: ReactNode }) {
+  const ask = useServerFn(askAyra);
+  const hear = useServerFn(hearAyra);
   const [tool, setTool] = useState<string | null>(null);
   const [tab, setTab] = useState<"updates" | "log">("updates");
-  const [lines, setLines] = useState<Line[]>([
-    { who: "ayra", text: "38 prospects are waiting for your review, and the weekly SEO growth report is ready." },
-  ]);
-  const [cleared, setCleared] = useState(false);
-  const [auto, setAuto] = useState(true);
-  const [running, setRunning] = useState(true);
+  const [lines, setLines] = useKept<Line[]>("ayra:lines", HELLO);
+  const [past, setPast] = useKept<Line[]>("ayra:past", []);
+  const [cleared, setCleared] = useKept("ayra:log-cleared", false);
+  const [auto, setAuto] = useKept("ayra:auto", true);
+  const [running, setRunning] = useKept("ayra:running", true);
+  const [aloud, setAloud] = useKept("ayra:aloud", true);
+  const [history, setHistory] = useState(false);
   const [text, setText] = useState("");
   const [mode, setMode] = useState<Mode>("idle");
   const [mouth, setMouth] = useState<Mouth>("closed");
   const timer = useRef(0);
+  /** Goes up whenever she is interrupted, so an answer that arrives late is dropped. */
+  const turn = useRef(0);
+  const player = useRef<{ audio: HTMLAudioElement; url: string } | null>(null);
+  const rec = useRef<MediaRecorder | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const open = TOOLS.find((t) => t.id === tool);
   const updates = tab === "updates";
   useEffect(() => {
     box.current?.scrollTo({ top: updates ? box.current.scrollHeight : 0 });
   }, [lines.length, updates, mode]);
-  /** Back to her resting face, dropping any reaction still on its way. */
-  const rest = () => {
+  /** Stops her voice, the microphone and anything still on its way. */
+  const quiet = () => {
+    turn.current++;
     window.clearTimeout(timer.current);
     window.clearInterval(timer.current);
+    if (player.current) {
+      player.current.audio.pause();
+      URL.revokeObjectURL(player.current.url);
+      player.current = null;
+    }
+    const r = rec.current;
+    rec.current = null;
+    if (r) {
+      r.onstop = null;
+      if (r.state !== "inactive") r.stop();
+      r.stream.getTracks().forEach((t) => t.stop());
+    }
+  };
+  /** Back to her resting face. */
+  const rest = () => {
+    quiet();
     setMode("idle");
     setMouth("closed");
   };
-  useEffect(
-    () => () => {
-      window.clearTimeout(timer.current);
-      window.clearInterval(timer.current);
-    },
-    [],
-  );
-  /** Her mouth follows the words, letter by letter, then closes. */
-  const speak = (words: string) => {
-    setMode("speaking");
-    const from = performance.now();
-    timer.current = window.setInterval(() => {
-      const pos = Math.floor(((performance.now() - from) / 1000) * 15);
-      if (pos > words.length) return rest();
-      setMouth(mouthFor(words.charAt(pos)));
-    }, 80);
+  // Leaving the panel hushes her.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => quiet, []);
+  const add = (line: Line) => setLines((l) => [...l, line]);
+  /** Shows her answer and says it: her mouth follows her voice, or the words alone when she is silent. */
+  const speak = async (words: string) => {
+    const mine = turn.current;
+    const silently = () => {
+      add({ who: "ayra", text: words });
+      setMode("speaking");
+      const from = performance.now();
+      timer.current = window.setInterval(() => {
+        const pos = Math.floor(((performance.now() - from) / 1000) * 15);
+        if (pos > words.length) return rest();
+        setMouth(mouthFor(words.charAt(pos)));
+      }, 80);
+    };
+    if (!aloud) return silently();
+    try {
+      const res = await fetch("/api/ayra/speech", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: words.slice(0, 1200) }),
+      });
+      if (!res.ok) throw new Error("no voice");
+      const url = URL.createObjectURL(await res.blob());
+      if (mine !== turn.current) return URL.revokeObjectURL(url);
+      const audio = new Audio(url);
+      player.current = { audio, url };
+      audio.onended = () => mine === turn.current && rest();
+      await audio.play();
+      if (mine !== turn.current) return;
+      add({ who: "ayra", text: words });
+      setMode("speaking");
+      timer.current = window.setInterval(() => {
+        if (!audio.duration) return;
+        setMouth(mouthFor(words.charAt(Math.floor((audio.currentTime / audio.duration) * words.length))));
+      }, 80);
+    } catch {
+      if (mine !== turn.current) return;
+      quiet();
+      turn.current = mine;
+      toast("AYRA's voice is not available right now", { description: "Her answer is shown as text." });
+      silently();
+    }
   };
-  const send = (e: FormEvent) => {
-    e.preventDefault();
-    if (!text.trim()) return;
+  /** Sends what the Boss said and brings back her answer. */
+  const tell = async (said: string) => {
     rest();
     setTool(null);
     setTab("updates");
-    setLines((l) => [...l, { who: "boss", text: text.trim() }]);
-    setText("");
-    if (!running) return setLines((l) => [...l, { who: "ayra", text: NOT_YET }]);
+    const next: Line[] = [...lines, { who: "boss", text: said }];
+    setLines(next);
+    if (!running) return add({ who: "ayra", text: STOPPED, note: true });
+    const mine = turn.current;
     setMode("thinking");
-    timer.current = window.setTimeout(() => {
-      setLines((l) => [...l, { who: "ayra", text: NOT_YET }]);
-      speak(NOT_YET);
-    }, 1400);
+    const talk = next.filter((l) => !l.note).slice(-12).map((l) => ({ who: l.who, text: l.text.slice(0, 2000) }));
+    const r: { text: string; error?: string } = await ask({ data: { lines: talk } }).catch(() => ({ text: "", error: FAILED }));
+    if (mine !== turn.current) return;
+    if (r.error || !r.text) {
+      rest();
+      return add({ who: "ayra", text: r.error ?? FAILED, note: true });
+    }
+    await speak(r.text);
   };
+  const send = (e: FormEvent) => {
+    e.preventDefault();
+    const said = text.trim();
+    if (!said) return;
+    setText("");
+    void tell(said);
+  };
+  /** Turns the recording into words and sends them as a message. */
+  const heard = async (take: Blob) => {
+    const mine = turn.current;
+    if (take.size < 1024) {
+      rest();
+      return void toast("I did not catch that", { description: "Press the microphone, speak, then press it again." });
+    }
+    const form = new FormData();
+    form.set("audio", new File([take], "voice.webm", { type: take.type || "audio/webm" }));
+    const r: { text: string; error?: string } = await hear({ data: form }).catch(() => ({ text: "", error: "AYRA could not hear that. Try again." }));
+    if (mine !== turn.current) return;
+    if (r.error || !r.text) {
+      rest();
+      return void toast(r.error ?? "I did not catch any words", { description: "Try again, a little closer to the microphone." });
+    }
+    void tell(r.text);
+  };
+  /** Ends the recording; what was said is on its way to her. */
+  const stopListening = () => {
+    window.clearTimeout(timer.current);
+    const r = rec.current;
+    rec.current = null;
+    if (!r) return rest();
+    setMode("thinking");
+    if (r.state !== "inactive") r.stop();
+    r.stream.getTracks().forEach((t) => t.stop());
+  };
+  const listen = async () => {
+    rest();
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined")
+      return void toast.error("This browser cannot record your voice", { description: "Type your message instead." });
+    const mine = turn.current;
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      return void toast.error("The microphone is blocked", { description: "Allow the microphone for this site, then try again." });
+    }
+    if (mine !== turn.current) return stream.getTracks().forEach((t) => t.stop());
+    const r = new MediaRecorder(stream);
+    const parts: Blob[] = [];
+    r.ondataavailable = (e) => {
+      if (e.data.size) parts.push(e.data);
+    };
+    r.onstop = () => void heard(new Blob(parts, { type: r.mimeType || "audio/webm" }));
+    rec.current = r;
+    r.start();
+    setMode("listening");
+    timer.current = window.setTimeout(stopListening, LISTEN_MS);
+  };
+  const copy = async () => {
+    const all = updates
+      ? lines.map((l) => `${l.who === "boss" ? "Boss" : "AYRA"}: ${l.text}`)
+      : LOG.map(([t, who]) => `${t} (${who})`);
+    try {
+      await navigator.clipboard.writeText(all.join("\n"));
+      toast.success("Copied", { description: `${all.length} ${all.length === 1 ? "line" : "lines"} copied.` });
+    } catch {
+      toast.error("Could not copy", { description: "This browser blocked the clipboard." });
+    }
+  };
+  const everything = [...past, ...lines];
   const state = running ? (auto ? "Ready, working in Auto" : "Ready") : "Stopped";
-  const say = mode === "thinking" ? "Working on it" : mode === "listening" ? "Listening" : state;
+  const say = mode === "thinking" ? "Working on it" : mode === "listening" ? "Listening" : mode === "speaking" ? "Speaking" : state;
   const empty = updates ? !lines.length : cleared;
   const icon = "size-9 shrink-0 rounded-lg pointer-coarse:size-9";
   return (
@@ -232,9 +368,19 @@ export function AyraPanel({ corner }: { corner?: ReactNode }) {
             </Button>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-            <p className="well rounded-lg p-3 text-sm text-muted-foreground">
-              {open.name} is designed but not connected yet. Its controls for {open.use.toLowerCase()} will appear here.
-            </p>
+            {open.id === "mic" ? (
+              <div className="well flex items-center gap-4 rounded-lg p-3">
+                <label htmlFor="ayra-aloud" className="min-w-0 flex-1 cursor-pointer">
+                  <span className="block text-sm font-medium">Speak answers aloud</span>
+                  <span className="block text-sm text-muted-foreground">Off: her answers appear as text only.</span>
+                </label>
+                <Switch id="ayra-aloud" checked={aloud} onCheckedChange={setAloud} />
+              </div>
+            ) : (
+              <p className="well rounded-lg p-3 text-sm text-muted-foreground">
+                {open.name} is designed but not connected yet. Its controls for {open.use.toLowerCase()} will appear here.
+              </p>
+            )}
           </div>
         </section>
       ) : (
@@ -260,7 +406,7 @@ export function AyraPanel({ corner }: { corner?: ReactNode }) {
               ))}
             </div>
             <Tip text="Copy: take this text with you">
-              <Button size="icon-sm" variant="ghost" className="rounded-lg" aria-label="Copy" disabled={empty} onClick={() => preview("Copy")}>
+              <Button size="icon-sm" variant="ghost" className="rounded-lg" aria-label="Copy" disabled={empty} onClick={() => void copy()}>
                 <Copy />
               </Button>
             </Tip>
@@ -271,7 +417,12 @@ export function AyraPanel({ corner }: { corner?: ReactNode }) {
                 className="rounded-lg"
                 aria-label="Clear"
                 disabled={empty}
-                onClick={() => (updates ? setLines([]) : setCleared(true))}
+                onClick={() => {
+                  if (!updates) return setCleared(true);
+                  rest();
+                  setPast((p) => [...p, ...lines]);
+                  setLines([]);
+                }}
               >
                 <Eraser />
               </Button>
@@ -292,6 +443,7 @@ export function AyraPanel({ corner }: { corner?: ReactNode }) {
                       className={cn(
                         "max-w-full text-sm leading-relaxed break-words whitespace-pre-wrap",
                         l.who === "boss" && "max-w-[88%] rounded-lg bg-foreground/10 px-3 py-2",
+                        l.note && "text-muted-foreground",
                       )}
                     >
                       {l.text}
@@ -372,25 +524,35 @@ export function AyraPanel({ corner }: { corner?: ReactNode }) {
             className="h-9 min-w-0 flex-1 bg-transparent px-1 text-base outline-hidden placeholder:text-muted-foreground md:text-sm"
           />
           <Tip text="History: see everything from before">
-            <Button type="button" size="icon" variant="ghost" className={icon} aria-label="History" onClick={() => preview("History")}>
+            <Button type="button" size="icon" variant="ghost" className={icon} aria-label="History" onClick={() => setHistory(true)}>
               <History />
             </Button>
           </Tip>
-          <Tip text={mode === "speaking" ? "Stop speaking" : mode === "listening" ? "Stop listening" : "Voice: say it instead of typing"}>
+          <Tip
+            text={
+              mode === "speaking"
+                ? "Stop speaking"
+                : mode === "listening"
+                  ? "Stop listening: send what you said"
+                  : mode === "thinking"
+                    ? "Stop"
+                    : "Voice: say it instead of typing"
+            }
+          >
             <Button
               type="button"
               size="icon"
               variant="ghost"
               className={cn(icon, mode === "listening" && "bg-lime text-ink hover:bg-lime")}
-              aria-label={mode === "listening" ? "Stop listening" : mode === "speaking" ? "Stop speaking" : "Voice"}
+              aria-label={mode === "listening" ? "Stop listening" : mode === "speaking" ? "Stop speaking" : mode === "thinking" ? "Stop" : "Voice"}
               aria-pressed={mode === "listening"}
               onClick={() => {
-                const idle = mode === "idle";
-                rest();
-                if (idle) setMode("listening");
+                if (mode === "idle") void listen();
+                else if (mode === "listening") stopListening();
+                else rest();
               }}
             >
-              {mode === "speaking" ? <Square /> : <Mic />}
+              {mode === "speaking" || mode === "thinking" ? <Square /> : <Mic />}
             </Button>
           </Tip>
           <Button type="submit" size="icon" className={cn(icon, "ml-1")} aria-label="Send" disabled={!text.trim()}>
@@ -398,6 +560,26 @@ export function AyraPanel({ corner }: { corner?: ReactNode }) {
           </Button>
         </form>
       </div>
+      <Dialog open={history} onOpenChange={setHistory}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="text-xl">History</DialogTitle>
+            <DialogDescription>Everything you and AYRA said since this tab was opened, cleared messages included.</DialogDescription>
+          </DialogHeader>
+          {everything.length ? (
+            <ol className="max-h-[50dvh] space-y-3 overflow-y-auto">
+              {everything.map((l, i) => (
+                <li key={i} className="text-sm leading-relaxed">
+                  <p className="text-xs text-muted-foreground">{l.who === "boss" ? "You" : "AYRA"}</p>
+                  <p className="break-words whitespace-pre-wrap">{l.text}</p>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="text-sm text-muted-foreground">Nothing has been said yet.</p>
+          )}
+        </DialogContent>
+      </Dialog>
     </aside>
   );
 }
